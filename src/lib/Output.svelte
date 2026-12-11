@@ -11,7 +11,7 @@
 	import { getSentenceWords, sentenceHasAnyAnnotation } from '$lib/types';
 	import { getLanguageName, getLocaleDirection } from './lang';
 	import { getLangMeta } from './lang-meta';
-	import { computeFit, createLayoutRedrawScheduler, type LayoutRedrawScheduler } from './layout-redraw';
+	import { computeFit, createLayoutRedrawScheduler, observeFontLoadRedraw, type LayoutRedrawScheduler } from './layout-redraw';
 	import { LL, locale } from '$i18n/i18n-svelte';
 	import Word from './Word.svelte';
 	import type { Margin } from '$lib/types';
@@ -204,10 +204,17 @@
 		mounted = true;
 		const onVisualViewportResize = () => scheduleLayoutRedraw();
 		window.visualViewport?.addEventListener('resize', onVisualViewportResize);
+		const stopFontObserver = observeFontLoadRedraw(document.fonts, scheduleLayoutRedraw);
+		const onWindowLoad = () => scheduleLayoutRedraw();
+		if (document.readyState !== 'complete') {
+			window.addEventListener('load', onWindowLoad, { once: true });
+		}
 		scheduleLayoutRedraw();
 		return () => {
 			mounted = false;
 			window.visualViewport?.removeEventListener('resize', onVisualViewportResize);
+			window.removeEventListener('load', onWindowLoad);
+			stopFontObserver();
 			layoutScheduler?.cancel();
 			layoutScheduler = null;
 		};
