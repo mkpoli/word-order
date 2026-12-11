@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { computeFit, createLayoutRedrawScheduler } from './layout-redraw';
+import { computeFit, createLayoutRedrawScheduler, observeFontLoadRedraw } from './layout-redraw';
 
 describe('computeFit', () => {
 	test('keeps 1:1 scale and configured margins when diagram fits', () => {
@@ -189,5 +189,69 @@ describe('createLayoutRedrawScheduler', () => {
 		resolveFlush();
 		await Promise.resolve();
 		expect(drawCalls).toBe(0);
+	});
+});
+
+describe('observeFontLoadRedraw', () => {
+	test('schedules redraw when fonts.ready resolves and on loadingdone events', async () => {
+		let resolveReady!: () => void;
+		const listeners = new Set<() => void>();
+		const fakeFonts = {
+			ready: new Promise<void>((resolve) => {
+				resolveReady = resolve;
+			}),
+			addEventListener(_type: 'loadingdone', listener: () => void) {
+				listeners.add(listener);
+			},
+			removeEventListener(_type: 'loadingdone', listener: () => void) {
+				listeners.delete(listener);
+			}
+		};
+
+		let calls = 0;
+		const stop = observeFontLoadRedraw(fakeFonts, () => {
+			calls += 1;
+		});
+
+		expect(calls).toBe(0);
+		resolveReady();
+		await Promise.resolve();
+		expect(calls).toBe(1);
+
+		for (const listener of listeners) listener();
+		expect(calls).toBe(2);
+
+		stop();
+		expect(listeners.size).toBe(0);
+		for (const listener of listeners) listener();
+		expect(calls).toBe(2);
+	});
+
+	test('ignores fonts.ready resolution after dispose', async () => {
+		let resolveReady!: () => void;
+		const fakeFonts = {
+			ready: new Promise<void>((resolve) => {
+				resolveReady = resolve;
+			})
+		};
+
+		let calls = 0;
+		const stop = observeFontLoadRedraw(fakeFonts, () => {
+			calls += 1;
+		});
+		stop();
+
+		resolveReady();
+		await Promise.resolve();
+		expect(calls).toBe(0);
+	});
+
+	test('handles missing document.fonts gracefully', () => {
+		let calls = 0;
+		const stop = observeFontLoadRedraw(undefined, () => {
+			calls += 1;
+		});
+		stop();
+		expect(calls).toBe(0);
 	});
 });

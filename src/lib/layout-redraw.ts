@@ -93,3 +93,37 @@ export function createLayoutRedrawScheduler({
 		}
 	};
 }
+
+export interface FontFaceSetLike {
+	readonly ready?: Promise<unknown>;
+	addEventListener?: (type: 'loadingdone', listener: () => void) => void;
+	removeEventListener?: (type: 'loadingdone', listener: () => void) => void;
+}
+
+/**
+ * Trigger a layout redraw when web fonts finish loading.
+ *
+ * `<output>` renders with `display=swap` Google Fonts, so initial mount can
+ * measure fallback system-font metrics before the web fonts arrive. When a
+ * loaded font swaps into a non-widest row (or a later unicode-range subset
+ * loads after a font-family/style change), word bounding boxes can shift
+ * without changing `<output>`'s outer border-box size, so `ResizeObserver`
+ * never fires. Subscribing to both `fonts.ready` and `loadingdone` catches
+ * initial load as well as subsequent on-demand font faces.
+ */
+export function observeFontLoadRedraw(fonts: FontFaceSetLike | null | undefined, onRedraw: () => void): () => void {
+	if (!fonts) return () => {};
+
+	let disposed = false;
+	const trigger = () => {
+		if (!disposed) onRedraw();
+	};
+
+	void fonts.ready?.then(trigger, () => {});
+	fonts.addEventListener?.('loadingdone', trigger);
+
+	return () => {
+		disposed = true;
+		fonts.removeEventListener?.('loadingdone', trigger);
+	};
+}
