@@ -11,6 +11,7 @@
 	import { getSentenceWords, sentenceHasAnyAnnotation } from '$lib/types';
 	import { getLanguageName, getLocaleDirection } from './lang';
 	import { getLangMeta } from './lang-meta';
+	import { computeFit, createLayoutRedrawScheduler, type LayoutRedrawScheduler } from './layout-redraw';
 	import { LL, locale } from '$i18n/i18n-svelte';
 	import Word from './Word.svelte';
 	import type { Margin } from '$lib/types';
@@ -150,7 +151,12 @@
 	// configured margins and natural 1:1 scale.
 	let fitZoom = $state(1);
 	let fitPadX = $state<number | null>(null);
-	let fitObserver: ResizeObserver | null = null;
+	let layoutScheduler: LayoutRedrawScheduler | null = null;
+
+	function redrawLines() {
+		if (!mounted || loading) return;
+		lines = drawLines(word_spans, equivalency, verticalGap, lineGap, straightLength, endpointCorrection);
+	}
 
 	function recomputeFit() {
 		if (fitDisabled || !output) {
@@ -174,41 +180,40 @@
 		const natural = output.scrollWidth;
 		output.style.padding = savedPadding;
 		styleAny.zoom = savedZoom;
-		if (natural <= container) {
-			fitZoom = 1;
-			fitPadX = null;
-			return;
-		}
-		const noPad = natural - outputMargin.left - outputMargin.right;
-		if (noPad <= container) {
-			// Shrinking horizontal padding alone makes it fit.
-			fitPadX = Math.max(0, Math.floor((container - noPad) / 2));
-			fitZoom = 1;
-		} else {
-			// Zero out horizontal padding AND zoom down to fit.
-			fitPadX = 0;
-			fitZoom = container / noPad;
-		}
+		const next = computeFit({
+			containerWidth: container,
+			naturalWidth: natural,
+			marginLeft: outputMargin.left,
+			marginRight: outputMargin.right,
+			disabled: fitDisabled
+		});
+		fitZoom = next.zoom;
+		fitPadX = next.padX;
+	}
+
+	function scheduleLayoutRedraw() {
+		layoutScheduler?.schedule();
 	}
 
 	onMount(() => {
 		mounted = true;
-		if (output) {
-			const parent = output.parentElement;
-			if (parent) {
-				fitObserver = new ResizeObserver(() => recomputeFit());
-				fitObserver.observe(parent);
-				fitObserver.observe(output);
-			}
-		}
+		layoutScheduler = createLayoutRedrawScheduler({
+			recomputeFit,
+			flushDom: tick,
+			drawLines: redrawLines
+		});
+		const onVisualViewportResize = () => scheduleLayoutRedraw();
+		window.visualViewport?.addEventListener('resize', onVisualViewportResize);
+		scheduleLayoutRedraw();
 		return () => {
-			fitObserver?.disconnect();
-			fitObserver = null;
+			window.visualViewport?.removeEventListener('resize', onVisualViewportResize);
+			layoutScheduler?.cancel();
+			layoutScheduler = null;
 		};
 	});
 
 	$effect(() => {
-		// Re-run fit when anything that affects natural width changes.
+		// Re-run fit + redraw when anything that affects natural width changes.
 		void sentences;
 		void outputMargin;
 		void fontSize;
@@ -218,23 +223,25 @@
 		void tokenGap;
 		void fitDisabled;
 		if (!mounted) return;
-		requestAnimationFrame(recomputeFit);
+		scheduleLayoutRedraw();
 	});
 
-	// ResizeObserver on <output> + its rows. Whenever any sentence row's
-	// bounding box changes (chip toggling, font load, browser zoom, viewport
-	// width affecting wrap), re-run drawLines so the connectors stay glued
-	// to the words they link. drawLines itself is read-only on layout so
-	// there's no feedback loop.
+	// Unified border-box ResizeObserver on <output> and its scroll container.
+	// Observing border-box catches horizontal padding shifts (fitPadX, margins)
+	// as well as content/zoom/font changes, and routing through layoutScheduler
+	// ensures recomputeFit() -> tick() -> drawLines() runs in order so lines
+	// never measure stale padding or zoom after a sudden resize (e.g. DevTools).
 	let layoutObserver: ResizeObserver | null = null;
 	$effect(() => {
 		if (!output) return;
 		layoutObserver?.disconnect();
 		layoutObserver = new ResizeObserver(() => {
-			if (!mounted || loading) return;
-			lines = drawLines(word_spans, equivalency, verticalGap, lineGap, straightLength, endpointCorrection);
+			scheduleLayoutRedraw();
 		});
-		layoutObserver.observe(output);
+		layoutObserver.observe(output, { box: 'border-box' });
+		if (output.parentElement) {
+			layoutObserver.observe(output.parentElement, { box: 'border-box' });
+		}
 		return () => {
 			layoutObserver?.disconnect();
 			layoutObserver = null;
@@ -635,6 +642,7 @@
 		void showLangMeta;
 		void sentences;
 		void fitZoom;
+		void fitPadX;
 		if (mounted && equivalency && !loading) {
 			tick().then(() => {
 				lines = drawLines(word_spans, equivalency, verticalGap, lineGap, straightLength, endpointCorrection);
@@ -699,10 +707,7 @@
 </script>
 
 <svelte:window
-	onresize={async () => {
-		await tick();
-		lines = drawLines(word_spans, equivalency, verticalGap, lineGap, straightLength, endpointCorrection);
-	}}
+	onresize={scheduleLayoutRedraw}
 	onpointerdown={(e) => {
 		if (modifying === -1 || selectedWordStart === -1) return;
 		if (shouldKeepEditingSelection(e.target)) return;
