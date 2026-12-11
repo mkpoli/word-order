@@ -196,16 +196,17 @@
 	}
 
 	onMount(() => {
-		mounted = true;
 		layoutScheduler = createLayoutRedrawScheduler({
 			recomputeFit,
 			flushDom: tick,
 			drawLines: redrawLines
 		});
+		mounted = true;
 		const onVisualViewportResize = () => scheduleLayoutRedraw();
 		window.visualViewport?.addEventListener('resize', onVisualViewportResize);
 		scheduleLayoutRedraw();
 		return () => {
+			mounted = false;
 			window.visualViewport?.removeEventListener('resize', onVisualViewportResize);
 			layoutScheduler?.cancel();
 			layoutScheduler = null;
@@ -213,16 +214,33 @@
 	});
 
 	$effect(() => {
-		// Re-run fit + redraw when anything that affects natural width changes.
+		// Re-run fit + redraw through the coalesced scheduler when any layout,
+		// typography, or connector parameter changes so fitPadX/fitZoom settle
+		// before measuring and unguarded duplicate draws cannot occur.
 		void sentences;
-		void outputMargin;
+		void equivalency;
+		void word_spans;
+		void outputMargin.top;
+		void outputMargin.right;
+		void outputMargin.bottom;
+		void outputMargin.left;
+		void showLangMeta;
+		void alignment;
+		void fontFamily;
+		void fontStyle;
 		void fontSize;
-		void verticalGap;
-		void letterSpacing;
+		void glossFontSize;
 		void spaceWidth;
+		void letterSpacing;
 		void tokenGap;
+		void verticalGap;
+		void lineGap;
+		void straightLength;
+		void endpointCorrection;
+		void colors;
 		void fitDisabled;
-		if (!mounted) return;
+		void $locale;
+		if (!mounted || loading) return;
 		scheduleLayoutRedraw();
 	});
 
@@ -631,49 +649,6 @@
 		selectedWordEnd = word;
 	}
 
-	run(() => {
-		// Reference showLangMeta + sentences so toggling the chip on/off (or a
-		// per-sentence displayMeta override changing the chip's content width)
-		// re-runs drawLines after the DOM settles — otherwise the connectors
-		// stay pinned to the pre-chip layout and look misaligned. tick() lets
-		// the chip element actually mount/unmount before we measure. fitZoom is
-		// referenced too so a fit-driven layout change (resize / margin shrink /
-		// zoom apply) re-runs drawLines under the new scale.
-		void showLangMeta;
-		void sentences;
-		void fitZoom;
-		void fitPadX;
-		if (mounted && equivalency && !loading) {
-			tick().then(() => {
-				lines = drawLines(word_spans, equivalency, verticalGap, lineGap, straightLength, endpointCorrection);
-			});
-		}
-	});
-	run(() => {
-		if (
-			!loading &&
-			alignment &&
-			fontFamily &&
-			fontStyle &&
-			fontSize !== undefined &&
-			glossFontSize !== undefined &&
-			spaceWidth !== undefined &&
-			letterSpacing !== undefined &&
-			tokenGap !== undefined &&
-			$locale
-		)
-			tick().then(() => {
-				lines = drawLines(word_spans, equivalency, verticalGap, lineGap, straightLength, endpointCorrection);
-			});
-	});
-	// Redraw when outputMargin changes — padding shifts every token, so connector
-	// endpoints need to be recomputed.
-	run(() => {
-		if (mounted && !loading && outputMargin)
-			tick().then(() => {
-				lines = drawLines(word_spans, equivalency, verticalGap, lineGap, straightLength, endpointCorrection);
-			});
-	});
 	run(() => {
 		if (modifying === -1) {
 			resetEditingWordSelection();
