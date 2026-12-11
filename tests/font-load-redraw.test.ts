@@ -151,6 +151,9 @@ test('connector lines realign when web fonts load after initial mount without re
 					font-weight: 400;
 					font-display: swap;
 					size-adjust: 140%;
+					ascent-override: 50%;
+					descent-override: 10%;
+					line-gap-override: 0%;
 					src: url('https://fonts.gstatic.com/mock-noto-sans.ttf') format('truetype');
 				}
 				@font-face {
@@ -159,6 +162,9 @@ test('connector lines realign when web fonts load after initial mount without re
 					font-weight: 400;
 					font-display: swap;
 					size-adjust: 180%;
+					ascent-override: 40%;
+					descent-override: 10%;
+					line-gap-override: 0%;
 					src: url('https://fonts.gstatic.com/mock-noto-serif.ttf') format('truetype');
 				}
 			`
@@ -243,10 +249,11 @@ test('connector lines realign when web fonts load after initial mount without re
 		.toBeLessThanOrEqual(1.5);
 
 	const afterSans = await measureConnectorAlignment(page);
-	// Confirm the font swap actually moved word positions while output width stayed constant.
+	// Confirm the font swap actually moved word positions while output dimensions stayed constant.
 	const maxWordShiftSans = Math.max(...afterSans.firstRowWordCenters.map((cx, idx) => Math.abs(cx - beforeSans.firstRowWordCenters[idx])));
 	expect(maxWordShiftSans).toBeGreaterThan(3);
 	expect(afterSans.outputWidth).toBe(beforeSans.outputWidth);
+	expect(afterSans.outputHeight).toBe(beforeSans.outputHeight);
 	expect(afterSans.maxDriftX).toBeLessThanOrEqual(1.5);
 
 	// Also verify switching font family triggers an on-demand font load (`loadingdone`)
@@ -271,5 +278,7 @@ test('connector lines realign when web fonts load after initial mount without re
 	const afterSerif = await measureConnectorAlignment(page);
 	const maxWordShiftSerif = Math.max(...afterSerif.firstRowWordCenters.map((cx, idx) => Math.abs(cx - beforeSerif.firstRowWordCenters[idx])));
 	expect(maxWordShiftSerif).toBeGreaterThan(3);
+	expect(afterSerif.outputWidth).toBe(beforeSerif.outputWidth);
+	expect(afterSerif.outputHeight).toBe(beforeSerif.outputHeight);
 	expect(afterSerif.maxDriftX).toBeLessThanOrEqual(1.5);
 });
